@@ -72,11 +72,13 @@ public struct CookiePandaBannerView: View {
                 .buttonStyle(.plain)
                 .foregroundColor(textColor.opacity(0.85))
 
-                Text("Powered by Cookie Panda")
-                    .font(.caption2)
-                    .foregroundStyle(textColor.opacity(0.4))
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 2)
+                if config.showPoweredBy {
+                    Text("Powered by Cookie Panda")
+                        .font(.caption2)
+                        .foregroundStyle(textColor.opacity(0.4))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 2)
+                }
             }
             .padding(20)
             .background(
