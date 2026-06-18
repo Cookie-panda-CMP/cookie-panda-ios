@@ -6,17 +6,20 @@ public struct CookiePandaBannerView: View {
     let config: BannerConfig
     let onAcceptAll: () -> Void
     let onRejectAll: () -> Void
+    let onCustomize: () -> Void
 
     @Environment(\.colorScheme) private var scheme
 
     public init(
         config: BannerConfig,
         onAcceptAll: @escaping () -> Void,
-        onRejectAll: @escaping () -> Void
+        onRejectAll: @escaping () -> Void,
+        onCustomize: @escaping () -> Void = {}
     ) {
         self.config = config
         self.onAcceptAll = onAcceptAll
         self.onRejectAll = onRejectAll
+        self.onCustomize = onCustomize
     }
 
     public var body: some View {
@@ -54,6 +57,14 @@ public struct CookiePandaBannerView: View {
                     .controlSize(.large)
                     .tint(textColor)
                 }
+
+                Button(action: onCustomize) {
+                    Text(config.settingsText)
+                        .fontWeight(.medium)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .foregroundColor(textColor.opacity(0.85))
 
                 Text("Powered by Cookie Panda")
                     .font(.caption2)
