@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// TCF v2.2 "layer 2" — the granular preferences screen reachable from the
-/// banner's Customize button: the 11 IAB purposes (with show-more), special
-/// features (opt-in), and the searchable vendor list. Save returns the chosen
-/// purposes / special features / vendor ids.
+/// banner's Customize button: the 11 IAB purposes (tap a row to disclose its
+/// description), special features (opt-in), and the searchable vendor list. Save
+/// returns the chosen purposes / special features / vendor ids.
 public struct CustomizeView: View {
     let config: BannerConfig
     let vendors: [GvlVendor]
@@ -81,22 +81,38 @@ public struct CustomizeView: View {
             }
         }
         .navigationViewStyle(.stack)
-        .tint(primary) // monochrome accents (Close, Show more, links, chevrons) — not system blue
+        .tint(primary) // monochrome accents (Close, links, chevrons) — not system blue
     }
 
     @ViewBuilder
     private func purposeRow(_ p: ConsentPurpose, set: Binding<Set<Int>>, idOffset: Int = 0) -> some View {
         let key = p.id + idOffset
+        let isOpen = expanded.contains(key)
         VStack(alignment: .leading, spacing: 6) {
-            Toggle(isOn: member(set, p.id)) {
-                Text(p.name).font(.subheadline)
+            HStack(spacing: 10) {
+                // Tap the name (+ chevron) to disclose the full IAB description —
+                // no repeated "Show more" button cluttering every row.
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        if isOpen { expanded.remove(key) } else { expanded.insert(key) }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(p.name).font(.subheadline).foregroundColor(.primary)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(.secondary)
+                            .rotationEffect(.degrees(isOpen ? 180 : 0))
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Toggle("", isOn: member(set, p.id))
+                    .labelsHidden()
+                    .tint(primary)
             }
-            .tint(primary)
-            Button(expanded.contains(key) ? "Hide" : "Show more") {
-                if expanded.contains(key) { expanded.remove(key) } else { expanded.insert(key) }
-            }
-            .font(.caption)
-            if expanded.contains(key) {
+            if isOpen {
                 Text(p.detail).font(.caption).foregroundColor(.secondary)
             }
         }

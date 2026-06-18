@@ -23,8 +23,12 @@ public struct CookiePandaBannerView: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(0.35).ignoresSafeArea()
+        // Read the safe-area inset BEFORE ignoring it, so the card background can
+        // bleed to the screen edge while the buttons stay clear of the home
+        // indicator (otherwise the last action sits under it and is hard to tap).
+        GeometryReader { proxy in
+          ZStack(alignment: .bottom) {
+            Color.black.opacity(0.35)
 
             VStack(alignment: .leading, spacing: 12) {
                 Text(config.title)
@@ -80,12 +84,13 @@ public struct CookiePandaBannerView: View {
                         .padding(.top, 2)
                 }
             }
-            .padding(20)
-            .background(
-                RoundedRectangle(cornerRadius: 22)
-                    .fill(bgColor)
-                    .ignoresSafeArea(edges: .bottom)
-            )
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, max(20, proxy.safeAreaInsets.bottom + 12))
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 22).fill(bgColor))
+          }
+          .ignoresSafeArea()
         }
     }
 
