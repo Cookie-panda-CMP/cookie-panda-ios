@@ -35,35 +35,41 @@ public struct CookiePandaBannerView: View {
                     .foregroundStyle(textColor.opacity(0.7))
                     .fixedSize(horizontal: false, vertical: true)
 
+                // Accept + Reject share the SAME rounded-rect shape (filled vs outlined).
                 Button(action: onAcceptAll) {
                     Text(config.acceptText)
                         .fontWeight(.medium)
+                        .foregroundColor(config.primaryTextColor.swiftUIColor)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 15)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(config.primaryColor.swiftUIColor))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(config.primaryColor.swiftUIColor)
-                .controlSize(.large)
+                .buttonStyle(.plain)
                 .padding(.top, 4)
 
                 if config.showReject {
                     Button(action: onRejectAll) {
                         Text(config.rejectText)
                             .fontWeight(.medium)
+                            .foregroundColor(textColor)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 15)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(textColor.opacity(0.22), lineWidth: 1)
+                            )
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .tint(textColor)
+                    .buttonStyle(.plain)
+                    .padding(.top, 8)
                 }
 
                 Button(action: onCustomize) {
                     Text(config.settingsText)
                         .fontWeight(.medium)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 10)
                 }
+                .buttonStyle(.plain)
                 .foregroundColor(textColor.opacity(0.85))
 
                 Text("Powered by Cookie Panda")

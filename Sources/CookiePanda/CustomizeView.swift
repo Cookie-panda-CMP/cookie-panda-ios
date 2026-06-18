@@ -81,6 +81,7 @@ public struct CustomizeView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .tint(primary) // monochrome accents (Close, Show more, links, chevrons) — not system blue
     }
 
     @ViewBuilder
