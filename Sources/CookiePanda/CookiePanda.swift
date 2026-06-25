@@ -10,6 +10,9 @@ public struct CookiePandaModifier: ViewModifier {
     let apiBaseUrl: URL
     let localeOverride: String?
     let rememberDecision: Bool
+    let knownAge: Int?
+    let knownChild: Bool
+    let coppaMinAge: Int
     let onChange: ((ConsentCategories) -> Void)?
 
     public init(
@@ -17,12 +20,18 @@ public struct CookiePandaModifier: ViewModifier {
         apiBaseUrl: URL,
         localeOverride: String? = nil,
         rememberDecision: Bool = true,
+        knownAge: Int? = nil,
+        knownChild: Bool = false,
+        coppaMinAge: Int = 13,
         onChange: ((ConsentCategories) -> Void)? = nil
     ) {
         self.token = token
         self.apiBaseUrl = apiBaseUrl
         self.localeOverride = localeOverride
         self.rememberDecision = rememberDecision
+        self.knownAge = knownAge
+        self.knownChild = knownChild
+        self.coppaMinAge = coppaMinAge
         self.onChange = onChange
     }
 
@@ -33,22 +42,33 @@ public struct CookiePandaModifier: ViewModifier {
             apiBaseUrl: apiBaseUrl,
             localeOverride: localeOverride,
             rememberDecision: rememberDecision,
+            knownAge: knownAge,
+            knownChild: knownChild,
+            coppaMinAge: coppaMinAge,
             onChange: onChange
         )
     }
 }
 
 public extension View {
+    /// Wrap your root view. `knownAge`/`knownChild` are the COPPA auto-flag:
+    /// when the host already knows the age (e.g. a streaming profile), pass it
+    /// and the SDK applies the outcome with no gate. Change `knownAge` on a
+    /// profile switch to re-apply live (the `setAge` equivalent).
     func cookiePanda(
         token: String,
         apiBaseUrl: URL,
         locale: String? = nil,
         rememberDecision: Bool = true,
+        knownAge: Int? = nil,
+        knownChild: Bool = false,
+        coppaMinAge: Int = 13,
         onChange: ((ConsentCategories) -> Void)? = nil
     ) -> some View {
         modifier(CookiePandaModifier(
             token: token, apiBaseUrl: apiBaseUrl,
             localeOverride: locale, rememberDecision: rememberDecision,
+            knownAge: knownAge, knownChild: knownChild, coppaMinAge: coppaMinAge,
             onChange: onChange
         ))
     }
@@ -60,7 +80,14 @@ struct CookiePandaContainer<Child: View>: View {
     let apiBaseUrl: URL
     let localeOverride: String?
     let rememberDecision: Bool
+    let knownAge: Int?
+    let knownChild: Bool
+    let coppaMinAge: Int
     let onChange: ((ConsentCategories) -> Void)?
+
+    private var isKnownChild: Bool {
+        knownChild || (knownAge.map { $0 < coppaMinAge } ?? false)
+    }
 
     @State private var banner: BannerConfig = .init()
     @State private var ready = false
@@ -106,10 +133,16 @@ struct CookiePandaContainer<Child: View>: View {
             }
         }
         .task { await bootstrap() }
+        // Profile switch → re-apply the age outcome live (the `setAge` equivalent).
+        .onChange(of: knownAge) { _ in Task { await bootstrap() } }
+        .onChange(of: knownChild) { _ in Task { await bootstrap() } }
     }
 
     private func bootstrap() async {
-        if rememberDecision, CookiePandaStorage.loadConsent() != nil {
+        let child = isKnownChild
+        // Adults with a stored decision skip to hidden. A known child is always
+        // re-evaluated — a kid profile must lock down even after a prior decision.
+        if !child, rememberDecision, CookiePandaStorage.loadConsent() != nil {
             ready = true; showBanner = false
             return
         }
@@ -134,6 +167,13 @@ struct CookiePandaContainer<Child: View>: View {
                 gvlVersion = gvl.version
             }
             if let atp = try? await api.fetchATP() { allAtp = atp }
+        }
+
+        if child {
+            // Auto-pass: child → lock everything to necessary-only, no banner.
+            await commit(.rejectAll)
+            ready = true; showBanner = false
+            return
         }
 
         ready = true
