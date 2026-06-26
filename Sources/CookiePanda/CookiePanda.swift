@@ -1,6 +1,11 @@
 import Foundation
 import SwiftUI
 
+/// Cookie Panda iOS SDK version (also the recommended SwiftPM release tag).
+public enum CookiePandaSDK {
+    public static let version = "0.3.0"
+}
+
 /// Wrap your root view:
 ///
 ///   ContentView().cookiePanda(token: "cp_xxx",
