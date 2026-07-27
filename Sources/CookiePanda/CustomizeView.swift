@@ -11,9 +11,12 @@ public struct CustomizeView: View {
     let onAcceptAll: () -> Void
     let onClose: () -> Void
 
-    @State private var purposeOn: Set<Int>
+    // TCF v2.2 policy (validator check #21): nothing is pre-ticked. Consent must
+    // be an affirmative act, so every purpose / special feature / vendor starts
+    // OFF and only "Accept all" turns them all on.
+    @State private var purposeOn: Set<Int> = []
     @State private var sfOn: Set<Int> = []
-    @State private var vendorOn: Set<Int>
+    @State private var vendorOn: Set<Int> = []
     @State private var expanded: Set<Int> = []
 
     public init(
@@ -28,8 +31,6 @@ public struct CustomizeView: View {
         self.onSave = onSave
         self.onAcceptAll = onAcceptAll
         self.onClose = onClose
-        _purposeOn = State(initialValue: Set(TCFCatalog.purposes.map(\.id)))   // purposes default ON
-        _vendorOn = State(initialValue: Set(vendors.map(\.id)))                 // vendors default ON
     }
 
     private var primary: Color { config.primaryColor.swiftUIColor }
@@ -39,7 +40,7 @@ public struct CustomizeView: View {
             List {
                 Section(header: Text("Purposes")) {
                     ForEach(TCFCatalog.purposes) { p in
-                        purposeRow(p, set: $purposeOn)
+                        purposeRow(p, set: $purposeOn, counts: vendorCounts(for: p.id))
                     }
                 }
                 Section(header: Text("Special features (off by default)")) {
@@ -68,13 +69,21 @@ public struct CustomizeView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                HStack(spacing: 10) {
-                    Button("Save choices") { onSave(purposeOn, sfOn, vendorOn) }
-                        .buttonStyle(.bordered).controlSize(.large).tint(primary)
-                        .frame(maxWidth: .infinity)
-                    Button("Accept all", action: onAcceptAll)
-                        .buttonStyle(.borderedProminent).controlSize(.large).tint(primary)
-                        .frame(maxWidth: .infinity)
+                VStack(spacing: 8) {
+                    // TCF v2.2: disclose the CMP's own signal storage (#30).
+                    Text(Self.storageDisclosure)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 10) {
+                        Button("Save choices") { onSave(purposeOn, sfOn, vendorOn) }
+                            .buttonStyle(.bordered).controlSize(.large).tint(primary)
+                            .frame(maxWidth: .infinity)
+                        Button("Accept all", action: onAcceptAll)
+                            .buttonStyle(.borderedProminent).controlSize(.large).tint(primary)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .background(.regularMaterial)
@@ -84,8 +93,31 @@ public struct CustomizeView: View {
         .tint(primary) // monochrome accents (Close, links, chevrons) — not system blue
     }
 
+    /// TCF v2.2 policy check #25 — how many disclosed vendors seek consent for a
+    /// purpose and how many rely on legitimate interest. Empty until the GVL
+    /// lands (never render a bare "0 vendors" while it is still loading).
+    private func vendorCounts(for purposeId: Int) -> String {
+        guard !vendors.isEmpty else { return "" }
+        let consent = vendors.filter { $0.purposes.contains(purposeId) }.count
+        let li = vendors.filter { $0.legIntPurposes.contains(purposeId) }.count
+        var out = "\(consent) vendor\(consent == 1 ? "" : "s") seek consent"
+        if li > 0 { out += ", \(li) rely on legitimate interest" }
+        return out
+    }
+
+    /// TCF v2.2 policy check #30 — the CMP must disclose its own storage.
+    static let storageDisclosure =
+        "Cookie Panda stores your consent choices in this device's storage for up to "
+        + "12 months (not refreshed without a new choice), so your decision is "
+        + "remembered in this app."
+
     @ViewBuilder
-    private func purposeRow(_ p: ConsentPurpose, set: Binding<Set<Int>>, idOffset: Int = 0) -> some View {
+    private func purposeRow(
+        _ p: ConsentPurpose,
+        set: Binding<Set<Int>>,
+        idOffset: Int = 0,
+        counts: String = ""
+    ) -> some View {
         let key = p.id + idOffset
         let isOpen = expanded.contains(key)
         VStack(alignment: .leading, spacing: 6) {
@@ -97,13 +129,19 @@ public struct CustomizeView: View {
                         if isOpen { expanded.remove(key) } else { expanded.insert(key) }
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Text(p.name).font(.subheadline).foregroundColor(.primary)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundColor(.secondary)
-                            .rotationEffect(.degrees(isOpen ? 180 : 0))
-                        Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(p.name).font(.subheadline).foregroundColor(.primary)
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(.secondary)
+                                .rotationEffect(.degrees(isOpen ? 180 : 0))
+                            Spacer(minLength: 0)
+                        }
+                        // Per-purpose legal-basis counts (TCF v2.2 check #25).
+                        if !counts.isEmpty {
+                            Text(counts).font(.caption2).foregroundColor(.secondary)
+                        }
                     }
                     .contentShape(Rectangle())
                 }
@@ -154,6 +192,16 @@ struct VendorListView: View {
                             Text(v.name).font(.subheadline)
                         }
                         .tint(tint)
+                        // TCF v2.2 vendor disclosures (#17/#24/#27/#28): legal
+                        // bases, device storage duration, retention, data
+                        // categories — straight off the GVL entry.
+                        let meta = v.disclosure
+                        if !meta.isEmpty {
+                            Text(meta)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         if let url = v.policyUrl, let link = URL(string: url) {
                             Link("Privacy policy", destination: link).font(.caption)
                         }
