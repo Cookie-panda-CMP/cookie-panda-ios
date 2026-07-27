@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Cookie Panda iOS SDK version (also the recommended SwiftPM release tag).
 public enum CookiePandaSDK {
-    public static let version = "0.3.1"
+    public static let version = "0.3.2"
 }
 
 /// Wrap your root view:
