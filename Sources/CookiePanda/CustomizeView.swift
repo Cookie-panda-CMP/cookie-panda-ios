@@ -7,6 +7,9 @@ import SwiftUI
 public struct CustomizeView: View {
     let config: BannerConfig
     let vendors: [GvlVendor]
+    /// Push straight to the vendor list on appear — how the layer-1 "See our N
+    /// vendors" link lands here (TCF v2.2 policy check #6).
+    let openVendorList: Bool
     let onSave: (_ purposes: Set<Int>, _ specialFeatures: Set<Int>, _ vendors: Set<Int>) -> Void
     let onAcceptAll: () -> Void
     let onClose: () -> Void
@@ -18,16 +21,19 @@ public struct CustomizeView: View {
     @State private var sfOn: Set<Int> = []
     @State private var vendorOn: Set<Int> = []
     @State private var expanded: Set<Int> = []
+    @State private var vendorListActive = false
 
     public init(
         config: BannerConfig,
         vendors: [GvlVendor],
+        openVendorList: Bool = false,
         onSave: @escaping (Set<Int>, Set<Int>, Set<Int>) -> Void,
         onAcceptAll: @escaping () -> Void,
         onClose: @escaping () -> Void
     ) {
         self.config = config
         self.vendors = vendors
+        self.openVendorList = openVendorList
         self.onSave = onSave
         self.onAcceptAll = onAcceptAll
         self.onClose = onClose
@@ -49,18 +55,34 @@ public struct CustomizeView: View {
                     }
                 }
                 Section {
-                    NavigationLink {
-                        VendorListView(vendors: vendors, selection: $vendorOn, tint: primary)
-                    } label: {
-                        HStack {
-                            Text("Vendors")
-                            Spacer()
-                            Text("\(vendorOn.count)/\(vendors.count)").foregroundColor(.secondary)
+                    NavigationLink(
+                        isActive: $vendorListActive,
+                        destination: {
+                            VendorListView(vendors: vendors, selection: $vendorOn, tint: primary)
+                        },
+                        label: {
+                            HStack {
+                                Text("Vendors")
+                                Spacer()
+                                Text("\(vendorOn.count)/\(vendors.count)").foregroundColor(.secondary)
+                            }
                         }
-                    }
+                    )
+                }
+                // TCF v2.2 policy checks #18/#22/#23/#26 — the right to object
+                // to legitimate-interest processing. Cookie Panda is
+                // consent-only, so instead of leaving those checks unevidenced
+                // we state the position explicitly, right next to the vendor
+                // list it applies to.
+                Section {
+                    Text(Self.legitimateInterestStatement)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .listStyle(.insetGrouped)
+            .onAppear { if openVendorList { vendorListActive = true } }
             .navigationTitle("Privacy preferences")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -104,6 +126,21 @@ public struct CustomizeView: View {
         if li > 0 { out += ", \(li) rely on legitimate interest" }
         return out
     }
+
+    /// TCF v2.2 policy checks #18/#22/#23/#26 — legitimate interest.
+    ///
+    /// Cookie Panda makes no legitimate-interest claims: every TC string we
+    /// emit has empty LI bitfields. A vendor's own GVL entry may still declare
+    /// LI purposes (and we show them on the vendor row, per check #17), so the
+    /// wording says we do not *act* on them rather than that they don't exist.
+    public static let legitimateInterestStatement =
+        "No processing here relies on legitimate interest. Every purpose and "
+        + "vendor above is requested on the basis of your consent alone, so "
+        + "nothing happens unless you switch it on and there is no "
+        + "legitimate-interest processing for you to object to. Where a "
+        + "vendor's IAB entry lists legitimate-interest purposes we do not act "
+        + "on them: we ask for your consent instead and send no "
+        + "legitimate-interest signal."
 
     /// TCF v2.2 policy check #30 — the CMP must disclose its own storage.
     static let storageDisclosure =

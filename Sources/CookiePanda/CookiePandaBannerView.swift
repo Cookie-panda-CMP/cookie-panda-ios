@@ -4,23 +4,37 @@ import SwiftUI
 /// design): title + message, filled Accept, outlined Reject, powered-by.
 public struct CookiePandaBannerView: View {
     let config: BannerConfig
+    /// Number of disclosed GVL vendors, interpolated into the layer-1
+    /// disclosure and the vendor link. `nil` while the GVL is still loading —
+    /// the count clause is then omitted rather than rendered as "0".
+    let vendorCount: Int?
     let onAcceptAll: () -> Void
     let onRejectAll: () -> Void
     let onCustomize: () -> Void
+    /// Direct tap-through from layer 1 to the vendor list (TCF v2.2 check #6).
+    let onShowVendors: (() -> Void)?
 
     @Environment(\.colorScheme) private var scheme
 
     public init(
         config: BannerConfig,
+        vendorCount: Int? = nil,
         onAcceptAll: @escaping () -> Void,
         onRejectAll: @escaping () -> Void,
-        onCustomize: @escaping () -> Void = {}
+        onCustomize: @escaping () -> Void = {},
+        onShowVendors: (() -> Void)? = nil
     ) {
         self.config = config
+        self.vendorCount = vendorCount
         self.onAcceptAll = onAcceptAll
         self.onRejectAll = onRejectAll
         self.onCustomize = onCustomize
+        self.onShowVendors = onShowVendors
     }
+
+    /// The layer-1 disclosure with the live vendor count filled in.
+    private var message: String { Translations.render(config.message, vendorCount: vendorCount) }
+    private var vendorsLabel: String { Translations.render(config.vendorsText, vendorCount: vendorCount) }
 
     public var body: some View {
         // Read the safe-area inset BEFORE ignoring it, so the card background can
@@ -34,10 +48,33 @@ public struct CookiePandaBannerView: View {
                 Text(config.title)
                     .font(.headline)
                     .foregroundStyle(textColor)
-                Text(config.message)
-                    .font(.subheadline)
-                    .foregroundStyle(textColor.opacity(0.7))
-                    .fixedSize(horizontal: false, vertical: true)
+                // The layer-1 legal disclosure. It is long by design — TCF v2.2
+                // requires storage/access, third-party processing, a data
+                // example, the purposes, the scope, the withdrawal right and
+                // the vendor count all on the first layer. Scrolls on small
+                // screens rather than being truncated.
+                ScrollView {
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(textColor.opacity(0.7))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+
+                // TCF v2.2 policy check #6 — a DIRECT link to the third-party
+                // vendor list from layer 1, not only via Customize.
+                if let onShowVendors {
+                    Button(action: onShowVendors) {
+                        Text(vendorsLabel)
+                            .font(.subheadline.weight(.medium))
+                            .underline()
+                            .foregroundColor(textColor.opacity(0.9))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens the list of third-party vendors")
+                }
 
                 // Accept + Reject share the SAME rounded-rect shape (filled vs outlined).
                 Button(action: onAcceptAll) {
