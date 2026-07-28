@@ -71,8 +71,9 @@ struct RootView: View {
                 CustomizeView(
                     config: config,
                     vendors: sampleVendors,
+                    withLI: true, // consent-li: show the LI object controls in the harness
                     openVendorList: stage == .vendors,
-                    onSave: { _, _, _ in stage = .decided },
+                    onSave: { _, _, _, _, _ in stage = .decided },
                     onAcceptAll: { stage = .decided },
                     onClose: { stage = .decided }
                 )
