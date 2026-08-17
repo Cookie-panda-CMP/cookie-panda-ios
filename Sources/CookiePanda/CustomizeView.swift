@@ -9,6 +9,8 @@ import SwiftUI
 public struct CustomizeView: View {
     let config: BannerConfig
     let vendors: [GvlVendor]
+    /// GVL id→name maps for the per-vendor disclosure (#15/#19/#28).
+    var names: GvlNames = GvlNames()
     /// consent-li mode: render the legitimate-interest OBJECT controls.
     let withLI: Bool
     /// Push straight to the vendor list on appear — how the layer-1 "See our N
@@ -35,6 +37,7 @@ public struct CustomizeView: View {
     public init(
         config: BannerConfig,
         vendors: [GvlVendor],
+        names: GvlNames = GvlNames(),
         withLI: Bool = false,
         openVendorList: Bool = false,
         onSave: @escaping (Set<Int>, Set<Int>, Set<Int>, Set<Int>, Set<Int>) -> Void,
@@ -43,6 +46,7 @@ public struct CustomizeView: View {
     ) {
         self.config = config
         self.vendors = vendors
+        self.names = names
         self.withLI = withLI
         self.openVendorList = openVendorList
         self.onSave = onSave
@@ -101,7 +105,7 @@ public struct CustomizeView: View {
                     NavigationLink(
                         isActive: $vendorListActive,
                         destination: {
-                            VendorListView(vendors: vendors, selection: $vendorOn,
+                            VendorListView(vendors: vendors, names: names, selection: $vendorOn,
                                            withLI: withLI, liSelection: $vendorLIOn,
                                            liVendorIds: liVendors, tint: primary)
                         },
@@ -283,6 +287,7 @@ public struct CustomizeView: View {
 /// vendor also shows an OBJECT toggle (opt-out, on until objected).
 struct VendorListView: View {
     let vendors: [GvlVendor]
+    var names: GvlNames = GvlNames()
     @Binding var selection: Set<Int>
     let withLI: Bool
     @Binding var liSelection: Set<Int>
@@ -323,15 +328,26 @@ struct VendorListView: View {
                         // TCF v2.2 vendor disclosures (#17/#24/#27/#28): legal
                         // bases, device storage duration, retention, data
                         // categories — straight off the GVL entry.
-                        let meta = v.disclosure
+                        let meta = v.disclosure(names: names)
                         if !meta.isEmpty {
                             Text(meta)
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        if let url = v.policyUrl, let link = URL(string: url) {
+                        // Tappable links: privacy policy (#19), the vendor's
+                        // legitimate-interest explanation (#26) and its
+                        // additional storage disclosure (#24). privacyUrl()
+                        // resolves urls[langId].privacy and falls back to the
+                        // deprecated policyUrl.
+                        if let url = v.privacyUrl(), let link = URL(string: url) {
                             Link("Privacy policy", destination: link).font(.caption)
+                        }
+                        if let url = v.legIntUrl(), let link = URL(string: url) {
+                            Link("Legitimate-interest disclosure", destination: link).font(.caption)
+                        }
+                        if let url = v.deviceStorageDisclosureUrl, let link = URL(string: url) {
+                            Link("Storage disclosure", destination: link).font(.caption)
                         }
                     }
                     .padding(.vertical, 2)
