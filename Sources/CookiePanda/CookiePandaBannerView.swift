@@ -8,6 +8,7 @@ public struct CookiePandaBannerView: View {
     /// disclosure and the vendor link. `nil` while the GVL is still loading —
     /// the count clause is then omitted rather than rendered as "0".
     let vendorCount: Int?
+    let gvlNames: GvlNames
     let onAcceptAll: () -> Void
     let onRejectAll: () -> Void
     let onCustomize: () -> Void
@@ -19,6 +20,7 @@ public struct CookiePandaBannerView: View {
     public init(
         config: BannerConfig,
         vendorCount: Int? = nil,
+        gvlNames: GvlNames = GvlNames(),
         onAcceptAll: @escaping () -> Void,
         onRejectAll: @escaping () -> Void,
         onCustomize: @escaping () -> Void = {},
@@ -26,14 +28,29 @@ public struct CookiePandaBannerView: View {
     ) {
         self.config = config
         self.vendorCount = vendorCount
+        self.gvlNames = gvlNames
         self.onAcceptAll = onAcceptAll
         self.onRejectAll = onRejectAll
         self.onCustomize = onCustomize
         self.onShowVendors = onShowVendors
     }
 
-    /// The layer-1 disclosure with the live vendor count filled in.
-    private var message: String { Translations.render(config.message, vendorCount: vendorCount) }
+    /// The layer-1 disclosure with the live vendor count filled in, followed by
+    /// the Purposes / Special Features named exactly as the GVL names them.
+    ///
+    /// The names are appended rather than written into the translated copy because
+    /// policy check #7 requires the *standardised* names — translating them
+    /// ourselves is what failed the Roku review. See ``Layer1Disclosure``.
+    private var message: String {
+        let base = Translations.render(config.message, vendorCount: vendorCount)
+        let purposeLine = Layer1Disclosure.line(
+            names: gvlNames,
+            useStack: false,
+            purposesLabel: config.purposesLabel,
+            specialFeaturesLabel: config.specialFeaturesLabel
+        )
+        return purposeLine.isEmpty ? base : base + " " + purposeLine
+    }
     private var vendorsLabel: String { Translations.render(config.vendorsText, vendorCount: vendorCount) }
 
     public var body: some View {

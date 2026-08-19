@@ -214,6 +214,14 @@ public struct CustomizeView: View {
     ) -> some View {
         let key = p.id + idOffset
         let isOpen = expanded.contains(key)
+        // Policy Appendix B(b) / check #15 wants the STANDARD text. The GVL is the
+        // only authoritative copy of it, so prefer what we fetched and treat the
+        // bundled catalog as an offline fallback — bundling alone is how Special
+        // Feature 2's name went stale when GVL v172 renamed it.
+        let isSpecialFeature = idOffset != 0
+        let liveName = (isSpecialFeature ? names.specialFeatures[p.id] : names.purposes[p.id]) ?? p.name
+        let liveDetail = (isSpecialFeature ? names.specialFeatureDescriptions[p.id] : names.purposeDescriptions[p.id]) ?? p.detail
+        let liveIllustrations = (isSpecialFeature ? names.specialFeatureIllustrations[p.id] : names.purposeIllustrations[p.id]) ?? p.illustrations
         let showLI = withLI && idOffset == 0 && liPurposes.contains(p.id)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
@@ -226,7 +234,7 @@ public struct CustomizeView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(p.name).font(.subheadline).foregroundColor(.primary)
+                            Text(liveName).font(.subheadline).foregroundColor(.primary)
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundColor(.secondary)
@@ -255,9 +263,9 @@ public struct CustomizeView: View {
                 }
             }
             if isOpen {
-                Text(p.detail).font(.caption).foregroundColor(.secondary)
+                Text(liveDetail).font(.caption).foregroundColor(.secondary)
                 // TCF v2.2 policy check #15 — standard illustrations for the purpose.
-                ForEach(Array(p.illustrations.enumerated()), id: \.offset) { _, ex in
+                ForEach(Array(liveIllustrations.enumerated()), id: \.offset) { _, ex in
                     Label { Text(ex).font(.caption2).foregroundColor(.secondary) }
                     icon: { Image(systemName: "circle.fill").font(.system(size: 4)).foregroundColor(.secondary) }
                     .fixedSize(horizontal: false, vertical: true)
