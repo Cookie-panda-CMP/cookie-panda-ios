@@ -331,7 +331,15 @@ struct CookiePandaContainer<Child: View>: View {
 
         if fetched?.tcfApplies == true {
             if let gvl = try? await api.fetchGVL(gvlUrl: fetched?.gvlUrl) {
-                allVendors = gvl.vendors
+                // Narrow the ~1,000-vendor GVL to the ones THIS property discloses.
+                // Roku has always done this (CookiePandaGVLTask.brs); iOS did not,
+                // so a property disclosing 12 vendors showed "our 1013 third-party
+                // vendors" and, on Accept-all, signalled consent for all 1,013 in
+                // the TC string. The ids arrive in /v1/config as `vendor_ids`.
+                let disclosed = fetched?.vendorIds ?? []
+                allVendors = disclosed.isEmpty
+                    ? gvl.vendors
+                    : gvl.vendors.filter { disclosed.contains($0.id) }
                 gvlVersion = gvl.version
                 gvlNames = gvl.names
             }
