@@ -35,22 +35,15 @@ public struct CookiePandaBannerView: View {
         self.onShowVendors = onShowVendors
     }
 
-    /// The layer-1 disclosure with the live vendor count filled in, followed by
-    /// the Purposes / Special Features named exactly as the GVL names them.
-    ///
-    /// The names are appended rather than written into the translated copy because
+    /// The layer-1 disclosure with the live vendor count filled in.
+    private var message: String { Translations.render(config.message, vendorCount: vendorCount) }
+
+    /// The Purposes / Special Features named exactly as the GVL names them, shown
+    /// as a list under the notice. They are kept out of the translated copy because
     /// policy check #7 requires the *standardised* names — translating them
-    /// ourselves is what failed the Roku review. See ``Layer1Disclosure``.
-    private var message: String {
-        let base = Translations.render(config.message, vendorCount: vendorCount)
-        let purposeLine = Layer1Disclosure.line(
-            names: gvlNames,
-            useStack: false,
-            purposesLabel: config.purposesLabel,
-            specialFeaturesLabel: config.specialFeaturesLabel
-        )
-        return purposeLine.isEmpty ? base : base + " " + purposeLine
-    }
+    /// ourselves is what failed the Roku review. `useStack`: purpose 1 + Stack 42,
+    /// which covers purposes 2–11 exactly. See ``Layer1Disclosure``.
+    private var purposeItems: Layer1Disclosure.Items { Layer1Disclosure.items(names: gvlNames, useStack: true) }
     private var vendorsLabel: String { Translations.render(config.vendorsText, vendorCount: vendorCount) }
 
     public var body: some View {
@@ -71,13 +64,22 @@ public struct CookiePandaBannerView: View {
                 // the vendor count all on the first layer. Scrolls on small
                 // screens rather than being truncated.
                 ScrollView {
-                    Text(message)
-                        .font(.subheadline)
-                        .foregroundStyle(textColor.opacity(0.7))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(message)
+                            .font(.subheadline)
+                            .foregroundStyle(textColor.opacity(0.7))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Layer1PurposesBox(
+                            items: purposeItems,
+                            purposesLabel: config.purposesLabel,
+                            specialFeaturesLabel: config.specialFeaturesLabel,
+                            ink: textColor,
+                            style: .phone
+                        )
+                    }
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: 360)
 
                 // TCF v2.2 policy check #6 — a DIRECT link to the third-party
                 // vendor list from layer 1, not only via Customize.
@@ -93,33 +95,39 @@ public struct CookiePandaBannerView: View {
                     .accessibilityHint("Opens the list of third-party vendors")
                 }
 
-                // Accept + Reject share the SAME rounded-rect shape (filled vs outlined).
-                Button(action: onAcceptAll) {
-                    Text(config.acceptText)
-                        .fontWeight(.medium)
-                        .foregroundColor(config.primaryTextColor.swiftUIColor)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 15)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(config.primaryColor.swiftUIColor))
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 4)
-
-                if config.showReject {
-                    Button(action: onRejectAll) {
-                        Text(config.rejectText)
+                // Reject + Accept side by side, the SAME size and shape (outlined
+                // vs filled): equal prominence. Customize is the quieter text
+                // button under them.
+                HStack(spacing: 10) {
+                    if config.showReject {
+                        Button(action: onRejectAll) {
+                            Text(config.rejectText)
+                                .fontWeight(.medium)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .foregroundColor(textColor)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 15)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14)
+                                        .stroke(textColor.opacity(0.22), lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Button(action: onAcceptAll) {
+                        Text(config.acceptText)
                             .fontWeight(.medium)
-                            .foregroundColor(textColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .foregroundColor(config.primaryTextColor.swiftUIColor)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 15)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14)
-                                    .stroke(textColor.opacity(0.22), lineWidth: 1)
-                            )
+                            .background(RoundedRectangle(cornerRadius: 14).fill(config.primaryColor.swiftUIColor))
                     }
                     .buttonStyle(.plain)
-                    .padding(.top, 8)
                 }
+                .padding(.top, 4)
 
                 Button(action: onCustomize) {
                     Text(config.settingsText)
