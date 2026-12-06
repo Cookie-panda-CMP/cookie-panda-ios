@@ -30,6 +30,9 @@ public struct RemoteConfig: Sendable {
     /// PurposesLITransparency + VendorLegitimateInterest signals. Default false =
     /// consent-only (every LI bitfield empty).
     public let liMode: Bool
+    /// Top-level `custom_ui_allowed`: the app may draw its own layer 1 (the
+    /// tenant has `custom_banner` and has not switched it off). Missing = false.
+    public var customUIAllowed: Bool = false
 }
 
 /// GVL id → human-readable name maps, so the vendor disclosure reads as words
@@ -399,7 +402,8 @@ public actor CookiePandaAPI {
         _ = try await session.data(for: req)
     }
 
-    private func decodeConfig(from data: Data) throws -> RemoteConfig {
+    /// Pure (no actor state), so tests can call it directly.
+    nonisolated func decodeConfig(from data: Data) throws -> RemoteConfig {
         guard let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw CookiePandaAPIError.decoding
         }
@@ -468,7 +472,9 @@ public actor CookiePandaAPI {
             gvlUrl: compliance["gvl_url"] as? String,
             // Top level, NOT under `compliance` — see /v1/config.
             vendorIds: Set(((raw["vendor_ids"] as? [Any]) ?? []).compactMap { ($0 as? NSNumber)?.intValue }),
-            liMode: (compliance["tcf_mode"] as? String) == "consent-li"
+            liMode: (compliance["tcf_mode"] as? String) == "consent-li",
+            // Top level. Missing or not a boolean → false (standard banner).
+            customUIAllowed: raw["custom_ui_allowed"] as? Bool ?? false
         )
     }
 }

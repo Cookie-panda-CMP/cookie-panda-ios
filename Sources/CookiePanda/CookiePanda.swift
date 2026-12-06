@@ -87,7 +87,10 @@ public struct CookiePandaModifier: ViewModifier {
     let coppaMinAge: Int
     let resurfaceControl: Bool
     let onChange: ((ConsentCategories) -> Void)?
+    let banner: CustomBannerRenderer?
 
+    /// `banner`: your own layer 1 (Enterprise, `custom_banner`). See
+    /// ``CustomBannerContent`` and the README, "Your own banner".
     public init(
         token: String,
         apiBaseUrl: URL,
@@ -97,7 +100,8 @@ public struct CookiePandaModifier: ViewModifier {
         knownChild: Bool = false,
         coppaMinAge: Int = 13,
         resurfaceControl: Bool = true,
-        onChange: ((ConsentCategories) -> Void)? = nil
+        onChange: ((ConsentCategories) -> Void)? = nil,
+        banner: CustomBannerRenderer? = nil
     ) {
         self.token = token
         self.apiBaseUrl = apiBaseUrl
@@ -108,6 +112,7 @@ public struct CookiePandaModifier: ViewModifier {
         self.coppaMinAge = coppaMinAge
         self.resurfaceControl = resurfaceControl
         self.onChange = onChange
+        self.banner = banner
     }
 
     public func body(content: Content) -> some View {
@@ -121,7 +126,8 @@ public struct CookiePandaModifier: ViewModifier {
             knownChild: knownChild,
             coppaMinAge: coppaMinAge,
             resurfaceControl: resurfaceControl,
-            onChange: onChange
+            onChange: onChange,
+            customBanner: banner
         )
     }
 }
@@ -153,6 +159,39 @@ public extension View {
             onChange: onChange
         ))
     }
+
+    /// The same, with your own layer 1 (Enterprise, feature `custom_banner`):
+    ///
+    ///     ContentView().cookiePanda(token: "cp_xxx", apiBaseUrl: edge) { content, actions in
+    ///         MyConsentBanner(content: content, actions: actions)
+    ///     }
+    ///
+    /// `banner` draws layer 1 only, and only when the loaded config says
+    /// `custom_ui_allowed`; otherwise the standard banner shows (one warning is
+    /// logged). The SDK keeps layer 2, the decision and Privacy choices. Show
+    /// `content.message` in full, the purposes and the vendor link under the
+    /// TCF, and Accept all / Reject all equally prominent.
+    func cookiePanda<Banner: View>(
+        token: String,
+        apiBaseUrl: URL,
+        locale: String? = nil,
+        rememberDecision: Bool = true,
+        knownAge: Int? = nil,
+        knownChild: Bool = false,
+        coppaMinAge: Int = 13,
+        resurfaceControl: Bool = true,
+        onChange: ((ConsentCategories) -> Void)? = nil,
+        @ViewBuilder banner: @escaping (CustomBannerContent, CustomBannerActions) -> Banner
+    ) -> some View {
+        modifier(CookiePandaModifier(
+            token: token, apiBaseUrl: apiBaseUrl,
+            localeOverride: locale, rememberDecision: rememberDecision,
+            knownAge: knownAge, knownChild: knownChild, coppaMinAge: coppaMinAge,
+            resurfaceControl: resurfaceControl,
+            onChange: onChange,
+            banner: { content, actions in AnyView(banner(content, actions)) }
+        ))
+    }
 }
 
 struct CookiePandaContainer<Child: View>: View {
@@ -166,6 +205,8 @@ struct CookiePandaContainer<Child: View>: View {
     let coppaMinAge: Int
     let resurfaceControl: Bool
     let onChange: ((ConsentCategories) -> Void)?
+    /// The app's own layer 1, if it registered one (Enterprise).
+    let customBanner: CustomBannerRenderer?
 
     private var isKnownChild: Bool {
         knownChild || (knownAge.map { $0 < coppaMinAge } ?? false)
@@ -187,6 +228,11 @@ struct CookiePandaContainer<Child: View>: View {
     /// A decision exists → the resurface control may be shown (#31/#32).
     @State private var decided = false
     @State private var configLoaded = false
+    /// The "custom banner not allowed" warning is logged once.
+    @State private var warnedCustomBanner = false
+    /// The custom layer 1 was on screen: decisions are marked in the record.
+    @State private var customBannerShown = false
+    @Environment(\.colorScheme) private var scheme
 
     private var vendorIds: Set<Int> { Set(allVendors.map(\.id)) }
 
@@ -219,41 +265,31 @@ struct CookiePandaContainer<Child: View>: View {
         ZStack {
             child
             if ready && showBanner {
-                CookiePandaBannerView(
-                    config: banner,
-                    vendorCount: vendorCount,
-                    // Layer 1 must name Purposes/Special Features with the GVL's own
-                    // names (check #7) — hand the fetched list to the view.
-                    gvlNames: gvlNames,
-                    onAcceptAll: { Task { await commit(acceptAllSelection()) } },
-                    onRejectAll: { Task { await commit(.rejectAll) } },
-                    onCustomize: { openVendorList = false; showCustomize = true },
-                    // TCF v2.2 #6 — direct tap-through to the vendor list.
-                    onShowVendors: allVendors.isEmpty ? nil : { openVendorList = true; showCustomize = true }
-                )
-                .transition(.opacity)
-                .sheet(isPresented: $showCustomize) {
-                    CustomizeView(
-                        config: banner,
-                        vendors: allVendors,
-                        names: gvlNames,
-                        withLI: liMode,
-                        openVendorList: openVendorList,
-                        onSave: { purposes, sf, vendors, purposeLI, vendorLI in
-                            showCustomize = false
-                            let hasAd = !purposes.isDisjoint(with: [2, 3, 4, 5, 6, 11])
-                            Task { await commit(TcfSelection(
-                                purposes: purposes, specialFeatures: sf, vendors: vendors,
-                                acProviders: hasAd ? allAtp : [],
-                                purposeLI: purposeLI, vendorLI: vendorLI)) }
-                        },
-                        onAcceptAll: {
-                            showCustomize = false
-                            Task { await commit(acceptAllSelection()) }
-                        },
-                        onClose: { showCustomize = false }
-                    )
-                }
+                // The standard banner, or the app's own layer 1 (Enterprise).
+                layerOne
+                    .transition(.opacity)
+                    .sheet(isPresented: $showCustomize) {
+                        CustomizeView(
+                            config: banner,
+                            vendors: allVendors,
+                            names: gvlNames,
+                            withLI: liMode,
+                            openVendorList: openVendorList,
+                            onSave: { purposes, sf, vendors, purposeLI, vendorLI in
+                                showCustomize = false
+                                let hasAd = !purposes.isDisjoint(with: [2, 3, 4, 5, 6, 11])
+                                Task { await commit(TcfSelection(
+                                    purposes: purposes, specialFeatures: sf, vendors: vendors,
+                                    acProviders: hasAd ? allAtp : [],
+                                    purposeLI: purposeLI, vendorLI: vendorLI)) }
+                            },
+                            onAcceptAll: {
+                                showCustomize = false
+                                Task { await commit(acceptAllSelection()) }
+                            },
+                            onClose: { showCustomize = false }
+                        )
+                    }
             }
             // Withdrawal must be as easy as consent (TCF v2.2 #31/#32).
             if showResurface {
@@ -269,6 +305,79 @@ struct CookiePandaContainer<Child: View>: View {
         // Profile switch → re-apply the age outcome live (the `setAge` equivalent).
         .onChange(of: knownAge) { _ in Task { await bootstrap() } }
         .onChange(of: knownChild) { _ in Task { await bootstrap() } }
+    }
+
+    // MARK: - layer 1 (standard, or the app's own)
+
+    private var customBannerMode: CustomBannerRules.Mode {
+        CustomBannerRules.mode(hasRenderer: customBanner != nil, customUIAllowed: remote?.customUIAllowed)
+    }
+
+    private var usingCustomBanner: Bool { customBannerMode == .custom }
+
+    @ViewBuilder private var layerOne: some View {
+        if let render = customBanner, usingCustomBanner {
+            // Hidden while the SDK's layer 2 is up; Back shows it again.
+            render(customContent, customActions)
+                .opacity(showCustomize ? 0 : 1)
+                .accessibilityHidden(showCustomize)
+                .onAppear { customBannerShown = true }
+        } else {
+            CookiePandaBannerView(
+                config: banner,
+                vendorCount: vendorCount,
+                // Layer 1 must name Purposes/Special Features with the GVL's own
+                // names (check #7) — hand the fetched list to the view.
+                gvlNames: gvlNames,
+                onAcceptAll: { Task { await commit(acceptAllSelection()) } },
+                onRejectAll: { Task { await commit(.rejectAll) } },
+                onCustomize: { openVendorList = false; showCustomize = true },
+                // TCF v2.2 #6 — direct tap-through to the vendor list.
+                onShowVendors: allVendors.isEmpty ? nil : { openVendorList = true; showCustomize = true }
+            )
+        }
+    }
+
+    /// Exactly the text the standard banner shows.
+    private var customContent: CustomBannerContent {
+        CustomBannerContent.make(
+            config: banner,
+            tcf: remote?.tcfApplies == true,
+            vendorCount: vendorCount,
+            gvlNames: gvlNames,
+            hasVendorList: !allVendors.isEmpty,
+            reopened: decided,
+            locale: lang.lowercased(),
+            dark: scheme == .dark
+        )
+    }
+
+    /// The same handlers as the standard buttons.
+    private var customActions: CustomBannerActions {
+        CustomBannerActions(
+            acceptAll: { Task { await commit(acceptAllSelection()) } },
+            rejectAll: { Task { await commit(.rejectAll) } },
+            customize: { openVendorList = false; showCustomize = true },
+            showVendors: {
+                guard !allVendors.isEmpty else {
+                    CustomBannerRules.log.debug("showVendors(): no vendor list to open (vendorsText is nil)")
+                    return
+                }
+                openVendorList = true; showCustomize = true
+            },
+            close: {
+                switch CustomBannerRules.closeOutcome(reopened: decided) {
+                case .rejectAll: Task { await commit(.rejectAll) }
+                case .keepDecision: showCustomize = false; withAnimation { showBanner = false }
+                }
+            }
+        )
+    }
+
+    private func warnIfCustomBannerNotAllowed() {
+        guard customBannerMode == .standardNotAllowed, !warnedCustomBanner else { return }
+        warnedCustomBanner = true
+        CustomBannerRules.log.warning("\(CustomBannerRules.notAllowedWarning, privacy: .public)")
     }
 
     private func bootstrap() async {
@@ -328,6 +437,8 @@ struct CookiePandaContainer<Child: View>: View {
             apply(&b, key: k, value: v)
         }
         banner = b
+
+        warnIfCustomBannerNotAllowed()
 
         if fetched?.tcfApplies == true {
             if let gvl = try? await api.fetchGVL(gvlUrl: fetched?.gvlUrl) {
@@ -451,7 +562,7 @@ struct CookiePandaContainer<Child: View>: View {
                 gppString: gpp.gppString,
                 gppSid: gpp.sectionIds,
                 source: "mobile",
-                userAgent: "CookiePanda-iOS/0.2"
+                userAgent: CustomBannerRules.userAgent("CookiePanda-iOS/0.2", customUI: usingCustomBanner && customBannerShown)
             )
         } catch {
             // offline → stored locally, retried next launch
