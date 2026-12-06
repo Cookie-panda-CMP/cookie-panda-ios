@@ -98,6 +98,8 @@ public struct GvlVendor: Identifiable, Sendable {
     public let purposeRetention: [Int: Int]
     /// Declared data-category ids (GVL `dataCategories`).
     public let dataDeclaration: [Int]
+    /// `dataRetention.specialPurposes` — per-special-purpose retention, in days.
+    public let specialPurposeRetention: [Int: Int]
 
     public init(
         id: Int,
@@ -116,7 +118,8 @@ public struct GvlVendor: Identifiable, Sendable {
         deviceStorageDisclosureUrl: String? = nil,
         stdRetention: Int? = nil,
         purposeRetention: [Int: Int] = [:],
-        dataDeclaration: [Int] = []
+        dataDeclaration: [Int] = [],
+        specialPurposeRetention: [Int: Int] = [:]
     ) {
         self.id = id
         self.name = name
@@ -135,6 +138,7 @@ public struct GvlVendor: Identifiable, Sendable {
         self.stdRetention = stdRetention
         self.purposeRetention = purposeRetention
         self.dataDeclaration = dataDeclaration
+        self.specialPurposeRetention = specialPurposeRetention
     }
 
     /// Pick a vendor URL for the given language (locale → en → first).
@@ -313,6 +317,12 @@ public actor CookiePandaAPI {
                         if let pid = Int(k), let days = (val as? NSNumber)?.intValue { perPurpose[pid] = days }
                     }
                 }
+                var perSpecial = [Int: Int]()
+                if let sr = dr?["specialPurposes"] as? [String: Any] {
+                    for (k, val) in sr {
+                        if let sid = Int(k), let days = (val as? NSNumber)?.intValue { perSpecial[sid] = days }
+                    }
+                }
                 // v2.2+ per-language URLs (privacy policy + legitimate-interest claim).
                 var urls = [(langId: String, privacy: String?, legIntClaim: String?)]()
                 if let raw = v["urls"] as? [[String: Any]] {
@@ -341,7 +351,8 @@ public actor CookiePandaAPI {
                     deviceStorageDisclosureUrl: v["deviceStorageDisclosureUrl"] as? String,
                     stdRetention: retention?.intValue,
                     purposeRetention: perPurpose,
-                    dataDeclaration: dataDecl
+                    dataDeclaration: dataDecl,
+                    specialPurposeRetention: perSpecial
                 ))
             }
         }

@@ -58,6 +58,10 @@ The banner overlays on first launch; an already-decided user sees nothing.
 Every `IABGPP_*` key is removed when no section applies and on
 `CookiePandaStorage.reset()`.
 
+When a vendor's details page opens (layer 2 → Vendors → a vendor), the SDK loads
+that vendor's device storage list from `{apiBaseUrl}/v1/vendor-storage/{id}.js`,
+falling back to the vendor's own `deviceStorageDisclosureUrl` (https only).
+
 ## API
 
 `.cookiePanda(token:apiBaseUrl:locale:rememberDecision:resurfaceControl:onChange:)`, and the same with a

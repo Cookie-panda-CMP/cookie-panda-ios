@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Cookie Panda iOS SDK version (also the recommended SwiftPM release tag).
 public enum CookiePandaSDK {
-    public static let version = "0.4.7"
+    public static let version = "0.4.8"
 }
 
 /// Public re-show entry point (TCF v2.2 policy checks #31/#32 — the user must
@@ -262,6 +262,11 @@ struct CookiePandaContainer<Child: View>: View {
     }
 
     var body: some View {
+        // Read here, not only inside the .sheet closure: SwiftUI does not
+        // track state read only in that closure, so the sheet was built from a
+        // stale body with openVendorList == false and the layer-1 "See our N
+        // partners" link opened Customize on the purposes (check #6).
+        let openOnVendors = openVendorList
         ZStack {
             child
             if ready && showBanner {
@@ -274,7 +279,9 @@ struct CookiePandaContainer<Child: View>: View {
                             vendors: allVendors,
                             names: gvlNames,
                             withLI: liMode,
-                            openVendorList: openVendorList,
+                            openVendorList: openOnVendors,
+                            locale: lang.lowercased(),
+                            apiBaseUrl: apiBaseUrl,
                             onSave: { purposes, sf, vendors, purposeLI, vendorLI in
                                 showCustomize = false
                                 let hasAd = !purposes.isDisjoint(with: [2, 3, 4, 5, 6, 11])

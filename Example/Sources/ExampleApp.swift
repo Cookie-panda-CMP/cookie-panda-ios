@@ -18,16 +18,233 @@ import CookiePanda
 ///                  `-autoAction customize|vendors|accept|close` presses that
 ///                  action after two seconds, and `-snapshot <dir>` saves the
 ///                  window before and after it (for screenshots).
+///   `edge`       → the real `.cookiePanda(...)` container with the standard
+///                  banner against `-edge <url> -token <token>`. With
+///                  `-script vendors -snapshot <dir>` it walks the vendor list
+///                  and Criteo's details page through the accessibility tree
+///                  (no touches needed) and asks for a screenshot at each step
+///                  by writing `<dir>/want-<name>`; the caller saves
+///                  `<dir>/<name>.png` (e.g. `simctl io … screenshot`).
 @main
 struct CookiePandaExampleApp: App {
+    init() {
+        // The scripted walk reads the accessibility tree, which SwiftUI only
+        // builds while an accessibility client is on. Simulator harness only.
+        #if targetEnvironment(simulator)
+        if UserDefaults.standard.string(forKey: "script") != nil,
+           let h = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
+           let f = dlsym(h, "_AXSSetAutomationEnabled") {
+            unsafeBitCast(f, to: (@convention(c) (Int32) -> Void).self)(1)
+        }
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             if CommandLine.arguments.contains("custom") {
                 CustomBannerDemo()
+            } else if CommandLine.arguments.contains("edge") {
+                EdgeDemo()
             } else {
                 RootView()
             }
         }
+    }
+}
+
+// MARK: - Standard container against an edge (+ scripted vendor walk)
+
+struct EdgeDemo: View {
+    private let edge = URL(string: UserDefaults.standard.string(forKey: "edge") ?? "https://edge.cookiepanda.app")!
+    private let token = UserDefaults.standard.string(forKey: "token") ?? "cp_demo"
+    @State private var last = "No decision yet"
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Spacer()
+            Text("Your app content").font(.title3).foregroundStyle(.secondary)
+            Text(last).font(.footnote).foregroundStyle(.tertiary)
+            Button("Privacy choices") { CookiePandaPreferences.open() }.padding(.top, 8)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .cookiePanda(token: token, apiBaseUrl: edge, rememberDecision: false,
+                     onChange: { last = "analytics \($0.analytics), advertising \($0.advertising)" })
+        .task {
+            guard UserDefaults.standard.string(forKey: "script") == "vendors",
+                  let dir = UserDefaults.standard.string(forKey: "snapshot") else { return }
+            await VendorWalk(dir: dir, vendor: UserDefaults.standard.string(forKey: "vendor") ?? "Criteo SA").run()
+        }
+    }
+}
+
+/// Drives layer 1 → vendor list → a vendor's details page → switch → Back →
+/// Save through `accessibilityActivate()`, the same entry VoiceOver uses.
+@MainActor struct VendorWalk {
+    let dir: String
+    let vendor: String
+
+    func run() async {
+        log("start")
+        guard await waitTap("See our") else {
+            return log("no vendor link on layer 1; seen: \(elements().compactMap(\.accessibilityLabel).prefix(40))")
+        }
+        if await wait(vendor, seconds: 6) == nil {
+            log("vendor list not open after the layer-1 link; tapping Vendors")
+            _ = await waitTap("Vendors")
+        }
+        guard await wait(vendor) != nil else {
+            return log("no \(vendor) row; seen: \(elements().compactMap(\.accessibilityLabel).prefix(60))")
+        }
+        await pause(1.5)
+        await shot("1-list")
+        guard await waitTap(vendor) else { return log("row did not open") }
+        guard await wait("IAB TCF vendor") != nil else { return log("details page did not open") }
+        await pause(2)
+        await shot("2-detail-top")
+        // Wait for the storage list to finish loading (edge → direct → failed).
+        for _ in 0..<40 where find("Loading what it stores") != nil { await pause(0.5) }
+        scroll(to: "WHAT IT STORES ON YOUR DEVICE")
+        await pause(1)
+        await shot("3-detail-storage")
+        scroll(to: "STORAGE ON THIS DEVICE")
+        await pause(1)
+        await shot("3b-detail-middle")
+        scrollToTop()
+        await pause(0.5)
+        log("details switch before: \(findSwitch("Allow \(vendor)")?.accessibilityValue ?? "?")")
+        log("activate switch: \(findSwitch("Allow \(vendor)")?.accessibilityActivate() ?? false)")
+        await pause(1)
+        log("details switch after: \(findSwitch("Allow \(vendor)")?.accessibilityValue ?? "?")")
+        await shot("2c-detail-switched-on")
+        pop()
+        await pause(1.5)
+        log("list switch after Back: \(findSwitch("Allow \(vendor)")?.accessibilityValue ?? "?")")
+        await shot("5-list-after-back")
+        pop()
+        await pause(1.5)
+        await shot("6-customize-root")
+        guard await waitTap("Save choices") else { return log("no Save choices") }
+        await pause(3)
+        log("done")
+    }
+
+    // MARK: accessibility tree
+
+    private var windows: [UIWindow] {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).filter { !$0.isHidden }
+    }
+
+    private func elements() -> [NSObject] {
+        var out = [NSObject]()
+        var seen = Set<ObjectIdentifier>()
+        func walk(_ e: NSObject, _ depth: Int) {
+            guard depth < 80, seen.insert(ObjectIdentifier(e)).inserted else { return }
+            if let v = e as? UIView, v.isHidden || v.alpha < 0.01 || (v.window == nil && !(v is UIWindow)) { return }
+            if e.isAccessibilityElement { out.append(e) }
+            if let kids = e.accessibilityElements as? [NSObject] {
+                kids.forEach { walk($0, depth + 1) }
+            } else {
+                let n = e.accessibilityElementCount()
+                if n != NSNotFound && n > 0 {
+                    for i in 0..<n { if let c = e.accessibilityElement(at: i) as? NSObject { walk(c, depth + 1) } }
+                }
+            }
+            if let v = e as? UIView { v.subviews.forEach { walk($0, depth + 1) } }
+        }
+        windows.forEach { walk($0, 0) }
+        return out
+    }
+
+    /// Visible element whose label starts with `prefix` (on screen first).
+    private func find(_ prefix: String) -> NSObject? {
+        let screen = UIScreen.main.bounds
+        let hits = elements().filter { ($0.accessibilityLabel ?? "").hasPrefix(prefix) }
+        return hits.first { screen.intersects($0.accessibilityFrame) } ?? hits.first
+    }
+
+    /// A Toggle: same label, but it carries a value ("0" / "1").
+    private func findSwitch(_ label: String) -> NSObject? {
+        let screen = UIScreen.main.bounds
+        return elements().first {
+            $0.accessibilityLabel == label && !($0.accessibilityValue ?? "").isEmpty
+                && screen.intersects($0.accessibilityFrame)
+        }
+    }
+
+    private func wait(_ prefix: String, seconds: Double = 30) async -> NSObject? {
+        for _ in 0..<Int(seconds * 4) {
+            if let e = find(prefix) { return e }
+            await pause(0.25)
+        }
+        return nil
+    }
+
+    private func waitTap(_ prefix: String) async -> Bool {
+        guard let e = await wait(prefix) else { return false }
+        let ok = e.accessibilityActivate()
+        log("activate \(prefix): \(ok)")
+        return ok
+    }
+
+    private func scrollViews() -> [UIScrollView] {
+        var out = [UIScrollView]()
+        func walk(_ v: UIView) {
+            if let s = v as? UIScrollView, !(s is UICollectionView), !(s is UITableView), !(s is UITextView),
+               s.window != nil, s.contentSize.height > s.bounds.height + 1 { out.append(s) }
+            v.subviews.forEach(walk)
+        }
+        windows.forEach(walk)
+        return out
+    }
+
+    /// Scrolls the details page so the card titled `title` sits near the top.
+    private func scroll(to title: String) {
+        guard let sv = scrollViews().last, let e = find(title) else { return log("can't scroll to \(title)") }
+        let svTop = sv.convert(sv.bounds, to: nil).minY
+        let delta = e.accessibilityFrame.minY - svTop - sv.adjustedContentInset.top - 14
+        let maxY = max(0, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
+        let y = min(maxY, max(-sv.adjustedContentInset.top, sv.contentOffset.y + delta))
+        sv.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+    }
+
+    private func scrollToTop() {
+        guard let sv = scrollViews().last else { return }
+        sv.setContentOffset(CGPoint(x: 0, y: -sv.adjustedContentInset.top), animated: false)
+    }
+
+    /// Back, as the navigation bar's back button does.
+    private func pop() {
+        func nav(_ vc: UIViewController?) -> UINavigationController? {
+            guard let vc else { return nil }
+            if let p = vc.presentedViewController, let n = nav(p) { return n }
+            if let n = vc as? UINavigationController, n.viewControllers.count > 1 { return n }
+            for c in vc.children { if let n = nav(c) { return n } }
+            return nil
+        }
+        let n = windows.lazy.compactMap { nav($0.rootViewController) }.first
+        n?.popViewController(animated: true)
+        log("pop: \(n != nil)")
+    }
+
+    // MARK: screenshots + log
+
+    private func shot(_ name: String) async {
+        let want = dir + "/want-" + name
+        let png = dir + "/" + name + ".png"
+        FileManager.default.createFile(atPath: want, contents: Data())
+        for _ in 0..<80 where !FileManager.default.fileExists(atPath: png) { await pause(0.25) }
+        log("shot \(name): \(FileManager.default.fileExists(atPath: png))")
+    }
+
+    private func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+
+    private func log(_ s: String) {
+        let line = "\(Date()) \(s)\n"
+        let path = dir + "/walk.log"
+        if let h = FileHandle(forWritingAtPath: path) { h.seekToEndOfFile(); h.write(Data(line.utf8)); h.closeFile() }
+        else { FileManager.default.createFile(atPath: path, contents: Data(line.utf8)) }
     }
 }
 

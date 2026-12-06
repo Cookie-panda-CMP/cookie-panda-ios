@@ -16,6 +16,11 @@ public struct CustomizeView: View {
     /// Push straight to the vendor list on appear — how the layer-1 "See our N
     /// vendors" link lands here (TCF v2.2 policy check #6).
     let openVendorList: Bool
+    /// UI language, for picking a vendor's privacy / LI-claim URL.
+    var locale: String = "en"
+    /// The edge, for the vendor details page's storage disclosure
+    /// (`/v1/vendor-storage/{id}.js`). nil → straight to the vendor's own URL.
+    var apiBaseUrl: URL?
     let onSave: (_ purposes: Set<Int>, _ specialFeatures: Set<Int>, _ vendors: Set<Int>,
                  _ purposeLI: Set<Int>, _ vendorLI: Set<Int>) -> Void
     let onAcceptAll: () -> Void
@@ -31,8 +36,11 @@ public struct CustomizeView: View {
     @State private var purposeLIOn: Set<Int> = []
     @State private var vendorLIOn: Set<Int> = []
     @State private var expanded: Set<Int> = []
+    /// iOS 15 only (NavigationView); iOS 16+ uses `path`.
     @State private var vendorListActive = false
+    @State private var path: [CustomizeRoute] = []
     @State private var liPrimed = false
+    @Environment(\.colorScheme) private var scheme
 
     public init(
         config: BannerConfig,
@@ -40,6 +48,8 @@ public struct CustomizeView: View {
         names: GvlNames = GvlNames(),
         withLI: Bool = false,
         openVendorList: Bool = false,
+        locale: String = "en",
+        apiBaseUrl: URL? = nil,
         onSave: @escaping (Set<Int>, Set<Int>, Set<Int>, Set<Int>, Set<Int>) -> Void,
         onAcceptAll: @escaping () -> Void,
         onClose: @escaping () -> Void
@@ -49,12 +59,18 @@ public struct CustomizeView: View {
         self.names = names
         self.withLI = withLI
         self.openVendorList = openVendorList
+        // Open on the vendor list from the first render (layer-1 link, #6).
+        self._vendorListActive = State(initialValue: openVendorList)
+        self._path = State(initialValue: openVendorList ? [.vendors] : [])
+        self.locale = locale
+        self.apiBaseUrl = apiBaseUrl
         self.onSave = onSave
         self.onAcceptAll = onAcceptAll
         self.onClose = onClose
     }
 
-    private var primary: Color { config.primaryColor.swiftUIColor }
+    private var theme: VendorTheme { VendorTheme.make(config, scheme: scheme) }
+    private var primary: Color { theme.primary }
 
     /// LI-eligible purposes that at least one disclosed vendor actually declares —
     /// the only ones that get an object toggle.
@@ -73,102 +89,155 @@ public struct CustomizeView: View {
     }
 
     public var body: some View {
-        NavigationView {
-            List {
-                if withLI {
-                    Section {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(Self.legitimateInterestNote)
-                                .font(.caption).foregroundColor(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            HStack {
-                                Button("Object to all LI") { purposeLIOn = []; vendorLIOn = [] }
-                                    .font(.caption).tint(primary)
-                                Text("·").foregroundColor(.secondary)
-                                Button("Allow all LI") { purposeLIOn = liPurposes; vendorLIOn = liVendors }
-                                    .font(.caption).tint(primary)
+        Group {
+            if #available(iOS 16.0, *) {
+                // `path` starts at [.vendors] for the layer-1 vendor link, so
+                // the sheet opens on the vendor list with Back to the purposes.
+                NavigationStack(path: $path) {
+                    rootList
+                        .navigationDestination(for: CustomizeRoute.self) { route in
+                            switch route {
+                            case .vendors: vendorList(onOpenVendor: { path.append(.vendor($0)) })
+                            case .vendor(let id): vendorDetail(id)
                             }
                         }
-                    }
                 }
-                Section(header: Text("Purposes")) {
-                    ForEach(TCFCatalog.purposes) { p in
-                        purposeRow(p, set: $purposeOn, counts: vendorCounts(for: p.id))
-                    }
-                }
-                Section(header: Text("Special features (off by default)")) {
-                    ForEach(TCFCatalog.specialFeatures) { f in
-                        purposeRow(f, set: $sfOn, idOffset: 1000)
-                    }
-                }
-                Section {
-                    NavigationLink(
-                        isActive: $vendorListActive,
-                        destination: {
-                            VendorListView(vendors: vendors, names: names, selection: $vendorOn,
-                                           withLI: withLI, liSelection: $vendorLIOn,
-                                           liVendorIds: liVendors, tint: primary)
-                        },
-                        label: {
-                            HStack {
-                                Text("Vendors")
-                                Spacer()
-                                Text("\(vendorOn.count)/\(vendors.count)").foregroundColor(.secondary)
-                            }
-                        }
+            } else {
+                NavigationView {
+                    rootList.background(
+                        NavigationLink(isActive: $vendorListActive,
+                                       destination: { vendorList(onOpenVendor: nil) },
+                                       label: { EmptyView() })
+                            .opacity(0)
+                            .accessibilityHidden(true)
                     )
                 }
-                if !withLI {
-                    // TCF v2.2 policy checks #18/#22/#23/#26 — with no LI claimed,
-                    // state the consent-only position explicitly next to the list.
-                    Section {
-                        Text(Self.consentOnlyStatement)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            .listStyle(.insetGrouped)
-            .onAppear {
-                if openVendorList { vendorListActive = true }
-                // LI is opt-out: seed every eligible purpose/vendor as established.
-                if withLI && !liPrimed {
-                    purposeLIOn = liPurposes
-                    vendorLIOn = liVendors
-                    liPrimed = true
-                }
-            }
-            .navigationTitle("Privacy preferences")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", action: onClose)
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 8) {
-                    // TCF v2.2: disclose the CMP's own signal storage, named (#30).
-                    Text(Self.storageDisclosure)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 10) {
-                        Button("Save choices") { onSave(purposeOn, sfOn, vendorOn, purposeLIOn, vendorLIOn) }
-                            .buttonStyle(.bordered).controlSize(.large).tint(primary)
-                            .frame(maxWidth: .infinity)
-                        Button("Accept all", action: onAcceptAll)
-                            .buttonStyle(.borderedProminent).controlSize(.large).tint(primary)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(.regularMaterial)
+                .navigationViewStyle(.stack)
             }
         }
-        .navigationViewStyle(.stack)
         .tint(primary) // monochrome accents (Close, links, chevrons) — not system blue
+        .onAppear {
+            // LI is opt-out: seed every eligible purpose/vendor as established.
+            // On the container, not the purposes list: when the sheet opens
+            // straight on the vendor list the purposes list never appears.
+            if withLI && !liPrimed {
+                purposeLIOn = liPurposes
+                vendorLIOn = liVendors
+                liPrimed = true
+            }
+        }
+    }
+
+    private func openVendors() {
+        if #available(iOS 16.0, *) { path.append(.vendors) } else { vendorListActive = true }
+    }
+
+    private func vendorList(onOpenVendor: ((Int) -> Void)?) -> some View {
+        VendorListView(vendors: vendors, names: names, selection: $vendorOn,
+                       withLI: withLI, liSelection: $vendorLIOn,
+                       liVendorIds: liVendors, theme: theme,
+                       locale: locale, apiBaseUrl: apiBaseUrl,
+                       onOpenVendor: onOpenVendor)
+    }
+
+    @ViewBuilder private func vendorDetail(_ id: Int) -> some View {
+        if let v = vendors.first(where: { $0.id == id }) {
+            VendorDetailView(
+                vendor: v, names: names, theme: theme, locale: locale, apiBaseUrl: apiBaseUrl,
+                consent: member($vendorOn, id),
+                showLI: withLI && liVendors.contains(id),
+                li: member($vendorLIOn, id),
+                withLI: withLI
+            )
+        }
+    }
+
+    private var rootList: some View {
+        List {
+            if withLI {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(Self.legitimateInterestNote)
+                            .font(.caption).foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Button("Object to all LI") { purposeLIOn = []; vendorLIOn = [] }
+                                .font(.caption).tint(primary)
+                            Text("·").foregroundColor(.secondary)
+                            Button("Allow all LI") { purposeLIOn = liPurposes; vendorLIOn = liVendors }
+                                .font(.caption).tint(primary)
+                        }
+                    }
+                }
+            }
+            Section(header: Text("Purposes")) {
+                ForEach(TCFCatalog.purposes) { p in
+                    purposeRow(p, set: $purposeOn, counts: vendorCounts(for: p.id))
+                }
+            }
+            Section(header: Text("Special features (off by default)")) {
+                ForEach(TCFCatalog.specialFeatures) { f in
+                    purposeRow(f, set: $sfOn, idOffset: 1000)
+                }
+            }
+            Section {
+                // A plain row that pushes the vendor list. (A NavigationLink
+                // in a lazily built List row that is still off screen ignores
+                // `isActive`, and on iOS 26 a NavigationView link set active
+                // on appear does not push: the layer-1 "See our N partners"
+                // entry, check #6, landed on the purposes instead.)
+                Button(action: openVendors) {
+                    HStack {
+                        Text("Vendors").foregroundColor(.primary)
+                        Spacer()
+                        Text("\(vendorOn.count)/\(vendors.count)").foregroundColor(.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Color(.tertiaryLabel))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if !withLI {
+                // TCF v2.2 policy checks #18/#22/#23/#26 — with no LI claimed,
+                // state the consent-only position explicitly next to the list.
+                Section {
+                    Text(Self.consentOnlyStatement)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Privacy preferences")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Close", action: onClose)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                // TCF v2.2: disclose the CMP's own signal storage, named (#30).
+                Text(Self.storageDisclosure)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("Save choices") { onSave(purposeOn, sfOn, vendorOn, purposeLIOn, vendorLIOn) }
+                        .buttonStyle(.bordered).controlSize(.large).tint(primary)
+                        .frame(maxWidth: .infinity)
+                    Button("Accept all", action: onAcceptAll)
+                        .buttonStyle(.borderedProminent).controlSize(.large).tint(primary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(.regularMaterial)
+        }
     }
 
     /// TCF v2.2 policy check #25 — how many disclosed vendors seek consent for a
@@ -291,8 +360,17 @@ public struct CustomizeView: View {
     }
 }
 
-/// Searchable per-vendor consent list. In consent-li mode each LI-declaring
-/// vendor also shows an OBJECT toggle (opt-out, on until objected).
+/// The screens pushed inside layer 2.
+enum CustomizeRoute: Hashable {
+    case vendors
+    case vendor(Int)
+}
+
+/// Searchable per-vendor consent list: one row per vendor (badge, name, a
+/// one-line summary, chevron, consent switch). Tapping a row pushes that
+/// vendor's details page, whose switches are bound to the same sets. In
+/// consent-li mode each LI-declaring vendor also has its legitimate-interest
+/// switch (opt-out, on until objected) under the row.
 struct VendorListView: View {
     let vendors: [GvlVendor]
     var names: GvlNames = GvlNames()
@@ -300,8 +378,17 @@ struct VendorListView: View {
     let withLI: Bool
     @Binding var liSelection: Set<Int>
     let liVendorIds: Set<Int>
-    let tint: Color
+    let theme: VendorTheme
+    var locale: String = "en"
+    var apiBaseUrl: URL?
+    /// Pushes the details page on a NavigationStack (iOS 16+). nil → the
+    /// view pushes it itself with a NavigationLink (iOS 15 NavigationView).
+    var onOpenVendor: ((Int) -> Void)?
     @State private var query = ""
+    /// The vendor on the pushed details page. Kept after Back so the page
+    /// doesn't go blank during the pop animation.
+    @State private var detailId: Int?
+    @State private var detailActive = false
 
     private var filtered: [GvlVendor] {
         query.isEmpty ? vendors : vendors.filter { $0.name.localizedCaseInsensitiveContains(query) }
@@ -310,55 +397,25 @@ struct VendorListView: View {
     var body: some View {
         List {
             Section {
-                Button("Allow all") { selection = Set(vendors.map(\.id)) }
-                Button("Allow none") { selection = [] }
+                Button("Allow all vendors") { selection = Set(vendors.map(\.id)) }
+                Button("Allow no vendors") { selection = [] }
                 if withLI {
                     Button("Object to all LI") { liSelection = [] }
                     Button("Allow all LI") { liSelection = liVendorIds }
                 }
             }
-            Section(header: Text("\(vendors.count) IAB-registered vendors")) {
+            Section(header: Text(VendorFormat.count(vendors.count, "IAB-registered vendor", "IAB-registered vendors"))) {
                 ForEach(filtered) { v in
-                    VStack(alignment: .leading, spacing: 4) {
-                        if withLI && liVendorIds.contains(v.id) {
-                            HStack {
-                                Text(v.name).font(.subheadline)
-                                Spacer()
-                                liDual("Consent", member($selection, v.id))
-                                liDual("Legit. interest", member($liSelection, v.id))
-                            }
-                        } else {
-                            Toggle(isOn: member($selection, v.id)) {
-                                Text(v.name).font(.subheadline)
-                            }
-                            .tint(tint)
+                    VendorRow(
+                        vendor: v,
+                        theme: theme,
+                        consent: member($selection, v.id),
+                        showLI: withLI && liVendorIds.contains(v.id),
+                        li: member($liSelection, v.id),
+                        onOpen: {
+                            if let onOpenVendor { onOpenVendor(v.id) } else { detailId = v.id; detailActive = true }
                         }
-                        // TCF v2.2 vendor disclosures (#17/#24/#27/#28): legal
-                        // bases, device storage duration, retention, data
-                        // categories — straight off the GVL entry.
-                        let meta = v.disclosure(names: names)
-                        if !meta.isEmpty {
-                            Text(meta)
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        // Tappable links: privacy policy (#19), the vendor's
-                        // legitimate-interest explanation (#26) and its
-                        // additional storage disclosure (#24). privacyUrl()
-                        // resolves urls[langId].privacy and falls back to the
-                        // deprecated policyUrl.
-                        if let url = v.privacyUrl(), let link = URL(string: url) {
-                            Link("Privacy policy", destination: link).font(.caption)
-                        }
-                        if let url = v.legIntUrl(), let link = URL(string: url) {
-                            Link("Legitimate-interest disclosure", destination: link).font(.caption)
-                        }
-                        if let url = v.deviceStorageDisclosureUrl, let link = URL(string: url) {
-                            Link("Storage disclosure", destination: link).font(.caption)
-                        }
-                    }
-                    .padding(.vertical, 2)
+                    )
                 }
             }
         }
@@ -366,13 +423,26 @@ struct VendorListView: View {
         .searchable(text: $query, prompt: "Search vendors")
         .navigationTitle("Vendors")
         .navigationBarTitleDisplayMode(.inline)
+        .background(
+            NavigationLink(isActive: $detailActive, destination: { detail }, label: { EmptyView() })
+                .opacity(0)
+                .accessibilityHidden(true)
+        )
     }
 
-    @ViewBuilder
-    private func liDual(_ cap: String, _ on: Binding<Bool>) -> some View {
-        VStack(spacing: 3) {
-            Text(cap).font(.system(size: 9, weight: .semibold)).foregroundColor(.secondary)
-            Toggle("", isOn: on).labelsHidden().tint(tint).scaleEffect(0.85)
+    @ViewBuilder private var detail: some View {
+        if let id = detailId, let v = vendors.first(where: { $0.id == id }) {
+            VendorDetailView(
+                vendor: v,
+                names: names,
+                theme: theme,
+                locale: locale,
+                apiBaseUrl: apiBaseUrl,
+                consent: member($selection, v.id),
+                showLI: withLI && liVendorIds.contains(v.id),
+                li: member($liSelection, v.id),
+                withLI: withLI
+            )
         }
     }
 
